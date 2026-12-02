@@ -3,7 +3,7 @@ import { db } from '../../../../db';
 import { transactions } from '../../../../db/schema';
 import { requireParentUser } from '../../../lib/auth';
 import { getOwnedKid } from '../../../lib/data';
-import { parseMoneyInput } from '../../../lib/money';
+import { formatMoney, parseMoneyInput } from '../../../lib/money';
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const user = await requireParentUser(cookies);
@@ -13,7 +13,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
 
   const form = await request.formData();
   const kidId = String(form.get('kidId') || '');
-  const amount = parseMoneyInput(String(form.get('amount') || ''));
+  const rawAmount = parseMoneyInput(String(form.get('amount') || ''));
+  const action = String(form.get('action') || '');
   const memoRaw = String(form.get('memo') || '').trim();
   const memo = memoRaw ? memoRaw.slice(0, 200) : null;
 
@@ -26,11 +27,17 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     return new Response('Forbidden', { status: 403 });
   }
 
-  if (amount === null || amount === 0) {
+  if (action !== 'add' && action !== 'deduct') {
+    return redirect('/admin?error=' + encodeURIComponent('Choose Add or Deduct.'));
+  }
+
+  if (rawAmount === null || rawAmount <= 0) {
     return redirect(
-      '/admin?error=' + encodeURIComponent('Enter a non-zero amount (positive or negative).'),
+      '/admin?error=' + encodeURIComponent('Enter an amount greater than $0.00.'),
     );
   }
+
+  const amount = action === 'deduct' ? -rawAmount : rawAmount;
 
   await db.insert(transactions).values({
     kidId,
@@ -39,5 +46,10 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     fromAllowance: false,
   });
 
-  return redirect('/admin?ok=' + encodeURIComponent(`Saved transaction for ${owned.name}.`));
+  const message =
+    action === 'deduct'
+      ? `Deducted ${formatMoney(rawAmount)} from ${owned.name}.`
+      : `Added ${formatMoney(rawAmount)} to ${owned.name}.`;
+
+  return redirect('/admin?ok=' + encodeURIComponent(message));
 };
